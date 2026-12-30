@@ -3,18 +3,22 @@
 extends Node
 class_name VoiceChat
 
-#Copyright (c) 2026 GD-Sync.
+#Copyright (c) 2023-present GD-Sync.
 #All rights reserved.
 #
-#Redistribution and use in source form, with or without modification,
+#Redistribution and use in source and binary forms, with or without modification,
 #are permitted provided that the following conditions are met:
 #
 #1. Redistributions of source code must retain the above copyright notice,
 #   this list of conditions and the following disclaimer.
 #
-#2. Neither the name of GD-Sync nor the names of its contributors may be used
-#   to endorse or promote products derived from this software without specific
-#   prior written permission.
+#2. Redistributions in binary form must reproduce the above copyright notice,
+#   this list of conditions and the following disclaimer in the documentation
+#   and/or other materials provided with the distribution.
+#
+#3. Neither the name of the copyright holder nor the names of its contributors may
+#   be used to endorse or promote products derived from this software without
+#   specific prior written permission.
 #
 #THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY
 #EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
@@ -61,6 +65,8 @@ var _input_configured : bool = false
 var _output_configured : bool = false
 var _muted : bool = false
 
+var GDSync
+
 func set_input_device(device_name : String) -> void:
 	AudioServer.input_device = device_name
 
@@ -78,6 +84,7 @@ func _ready() -> void:
 		set_process(false)
 		return
 	
+	GDSync = get_node("/root/GDSync")
 	GDSync.expose_func(_process_audio)
 	GDSync.connect_gdsync_owner_changed(self, _owner_changed)
 	
@@ -130,7 +137,7 @@ func _process(delta: float) -> void:
 			max_amp = max(abs(data[i]), max_amp)
 		
 		if max_amp > input_volume_threshold:
-			GDSync.call_func(_process_audio, data, sr)
+			GDSync.call_func_relevant_unreliable(_process_audio, data, sr)
 
 func _process_audio(audio : PackedFloat32Array, mixrate : float) -> void:
 	if _output_stream.mix_rate != mixrate: _output_stream.mix_rate = mixrate
@@ -228,8 +235,8 @@ func set_output_player(p : Node) -> void:
 	_output_player = p
 	update_configuration_warnings()
 
-func _get_property_list() -> Array:
-	var properties : Array = []
+func _get_property_list() -> Array[Dictionary]:
+	var properties : Array[Dictionary] = []
 	
 	var type : String = ""
 	match(spatial_mode):

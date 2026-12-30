@@ -3,18 +3,22 @@
 extends RigidBody3D
 class_name SynchronizedRigidBody3D
 
-#Copyright (c) 2026 GD-Sync.
+#Copyright (c) 2023-present GD-Sync.
 #All rights reserved.
 #
-#Redistribution and use in source form, with or without modification,
+#Redistribution and use in source and binary forms, with or without modification,
 #are permitted provided that the following conditions are met:
 #
 #1. Redistributions of source code must retain the above copyright notice,
 #   this list of conditions and the following disclaimer.
 #
-#2. Neither the name of GD-Sync nor the names of its contributors may be used
-#   to endorse or promote products derived from this software without specific
-#   prior written permission.
+#2. Redistributions in binary form must reproduce the above copyright notice,
+#   this list of conditions and the following disclaimer in the documentation
+#   and/or other materials provided with the distribution.
+#
+#3. Neither the name of the copyright holder nor the names of its contributors may
+#   be used to endorse or promote products derived from this software without
+#   specific prior written permission.
 #
 #THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY
 #EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
@@ -171,7 +175,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		
 		if _pending_sync:
 			_pending_sync = false
-			GDSync.call_func(_sync_received, 
+			GDSync.call_func_relevant(
+				_sync_received,
 				GDSync.get_multiplayer_time(),
 				state.linear_velocity,
 				state.angular_velocity,
@@ -210,6 +215,19 @@ func _sync_received(time : float, lv : Vector3, av : Vector3, pos : Vector3, eul
 	_last_sync_position = pos
 	_last_sync_rotation = euler
 	sleeping = false
+
+func _interest_object_client_entered(client_id : int) -> void:
+	if !_should_broadcast:
+		return
+	GDSync.call_func_on(
+		client_id,
+		_sync_received,
+		GDSync.get_multiplayer_time(),
+		linear_velocity,
+		angular_velocity,
+		global_position,
+		global_rotation
+	)
 
 func _owner_changed(owner) -> void:
 	if owner >= 0: _last_owner = owner

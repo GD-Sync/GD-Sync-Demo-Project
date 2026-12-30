@@ -1,17 +1,21 @@
 extends Node
 
-#Copyright (c) 2026 GD-Sync.
+#Copyright (c) 2023-present GD-Sync.
 #All rights reserved.
 #
-#Redistribution and use in source form, with or without modification,
+#Redistribution and use in source and binary forms, with or without modification,
 #are permitted provided that the following conditions are met:
 #
 #1. Redistributions of source code must retain the above copyright notice,
 #   this list of conditions and the following disclaimer.
 #
-#2. Neither the name of GD-Sync nor the names of its contributors may be used
-#   to endorse or promote products derived from this software without specific
-#   prior written permission.
+#2. Redistributions in binary form must reproduce the above copyright notice,
+#   this list of conditions and the following disclaimer in the documentation
+#   and/or other materials provided with the distribution.
+#
+#3. Neither the name of the copyright holder nor the names of its contributors may
+#   be used to endorse or promote products derived from this software without
+#   specific prior written permission.
 #
 #THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY
 #EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
@@ -32,8 +36,11 @@ var GDSync
 var login_email : String
 var login_token : String
 var previous_token : String
+var account_database : String = ""
+var account_key : String = ""
 var logged_in : bool = false
 var safe_quit : bool = false
+var quitting : bool = false
 
 var status_ping_timer : float = 0.0
 
@@ -48,6 +55,7 @@ func _ready() -> void:
 		DirAccess.make_dir_absolute("user://GD-Sync")
 	
 	load_config()
+	GDSync.connected.connect(_on_connected)
 
 func _process(delta: float) -> void:
 	if logged_in:
@@ -63,6 +71,7 @@ func _notification(what : int) -> void:
 
 func quit() -> void:
 	if logged_in:
+		quitting = true
 		GDSync.lobby_leave()
 		await set_friend_status()
 	
@@ -70,17 +79,129 @@ func quit() -> void:
 	save_config()
 	get_tree().quit()
 
-func log_in() -> void:
+func log_in(username : String = "") -> void:
 	logged_in = true
 	safe_quit = false
+	status_ping_timer = 0.0
 	get_tree().set_auto_accept_quit(false)
+	_bind_account()
+	GDSync.account_logged_in.emit.call_deferred(username)
+
+func _store_account(result : Dictionary, fallback_key : String) -> void:
+	account_database = str(result.get("Database", ""))
+	account_key = str(result.get("Account", fallback_key))
+
+func _bind_account() -> void:
+	if !connection_controller.valid_connection() or connection_controller.is_local():
+		return
+	if account_database.is_empty() or account_key.is_empty():
+		return
+	GDSync._request_processor.create_set_account_request(account_database, account_key)
+
+func _unbind_account() -> void:
+	account_database = ""
+	account_key = ""
+	if connection_controller.valid_connection() and !connection_controller.is_local():
+		GDSync._request_processor.create_set_account_request("", "")
+
+func _on_connected() -> void:
+	if logged_in:
+		_bind_account()
+
+func invite_friend_to_party(friend : String, code : String) -> int:
+	var result : Dictionary = await https_controller.perform_https_request(
+		"invitefriendtoparty",
+		{
+			"Token" : login_token,
+			"Friend" : friend,
+			"Code" : code
+		}
+	)
+
+	return result["Code"]
+
+func get_party_invitations() -> Dictionary:
+	var result : Dictionary = await https_controller.perform_https_request(
+		"getpartyinvitations",
+		{
+			"Token" : login_token
+		}
+	)
+
+	return {
+		"Code" : result["Code"],
+		"Result" : result["Result"] if result.size() > 1 else []
+	}
+
+func create_account_with_steam(auth_ticket : PackedByteArray, app_id : int, username : String, valid_time : float) -> Dictionary:
+	var result : Dictionary = await https_controller.perform_https_request(
+		"createsteamaccount",
+		{
+			"AuthTicket" : auth_ticket,
+			"AppID" : app_id,
+			"Username" : username,
+			"ValidTime" : valid_time
+		}
+	)
+
+	var data : Dictionary = {
+		"Code" : result["Code"]
+	}
+
+	if result["Code"] == ENUMS.ACCOUNT_CREATE_WITH_STEAM_RESPONSE_CODE.SUCCESS:
+		login_token = result["Result"]
+		login_email = str(result.get("Account", ""))
+		_store_account(result, login_email)
+		data["Username"] = result["Username"]
+		log_in(result["Username"])
+		save_config()
+		GDSync.player_set_username(result["Username"])
+
+	return data
+
+const _CONFIG_PATH := "user://GD-Sync/DataController.conf"
+const _CONFIG_KEY_PATH := "user://GD-Sync/DataController.key"
+
+func _config_key_id() -> String:
+	return connection_controller._PRIVATE_KEY.md5_text()
+
+func _read_config_key_id() -> String:
+	if !FileAccess.file_exists(_CONFIG_KEY_PATH):
+		return ""
+	var key_file = FileAccess.open(_CONFIG_KEY_PATH, FileAccess.READ)
+	if key_file == null:
+		return ""
+	var key_id := key_file.get_as_text().strip_edges()
+	key_file.close()
+	return key_id
+
+func _write_config_key_id() -> void:
+	var key_file = FileAccess.open(_CONFIG_KEY_PATH, FileAccess.WRITE)
+	if key_file == null:
+		return
+	key_file.store_string(_config_key_id())
+	key_file.close()
+
+func _reset_config_for_new_key() -> void:
+	login_email = ""
+	login_token = ""
+	previous_token = ""
+	safe_quit = true
+	save_config()
 
 func load_config() -> void:
-	var dir = DirAccess.open("user://")
-	if !dir.file_exists("user://GD-Sync/DataController.conf"): return
+	if !FileAccess.file_exists(_CONFIG_PATH):
+		return
 	
-	var file = FileAccess.open_encrypted_with_pass("user://GD-Sync/DataController.conf", FileAccess.READ, connection_controller._PRIVATE_KEY)
-	if file == null: return
+	var stored_key := _read_config_key_id()
+	if stored_key != "" and stored_key != _config_key_id():
+		_reset_config_for_new_key()
+		return
+	
+	var file = FileAccess.open_encrypted_with_pass(_CONFIG_PATH, FileAccess.READ, connection_controller._PRIVATE_KEY)
+	if file == null:
+		_reset_config_for_new_key()
+		return
 	var data : Dictionary = bytes_to_var(file.get_buffer(file.get_length()))
 	file.close()
 	
@@ -95,13 +216,16 @@ func load_config() -> void:
 	save_config()
 
 func save_config() -> void:
-	var file = FileAccess.open_encrypted_with_pass("user://GD-Sync/DataController.conf", FileAccess.WRITE, connection_controller._PRIVATE_KEY)
+	var file = FileAccess.open_encrypted_with_pass(_CONFIG_PATH, FileAccess.WRITE, connection_controller._PRIVATE_KEY)
+	if file == null:
+		return
 	file.store_buffer(var_to_bytes({
 		"LoginEmail" : login_email,
 		"LoginToken" : login_token,
 		"SafeQuit" : safe_quit
 	}))
 	file.close()
+	_write_config_key_id()
 
 func set_friend_status() -> int:
 	if !logged_in: return 0
@@ -113,7 +237,8 @@ func set_friend_status() -> int:
 			"Data" : 
 				{
 					"LobbyName" : session_controller.lobby_name,
-					"HasPassword" : session_controller.lobby_password != ""
+					"HasPassword" : session_controller.lobby_password != "",
+					"Online" : !quitting
 				}
 		}
 	)
@@ -157,7 +282,12 @@ func verify_account(email : String, code : String, valid_time : float) -> int:
 	
 	if result["Code"] == ENUMS.ACCOUNT_VERIFICATION_RESPONSE_CODE.SUCCESS:
 		login_token = result["Result"]
+		previous_token = login_token
 		save_config()
+		if result.has("Username"):
+			_store_account(result, email.to_lower())
+			log_in(result["Username"])
+			GDSync.player_set_username(result["Username"])
 	
 	return result["Code"]
 
@@ -179,7 +309,9 @@ func login(email : String, password : String, valid_time : float) -> Dictionary:
 	
 	if result["Code"] == ENUMS.ACCOUNT_LOGIN_RESPONSE_CODE.SUCCESS:
 		login_token = result["Result"]
-		log_in()
+		previous_token = login_token
+		_store_account(result, email.to_lower())
+		log_in(result["Username"])
 		save_config()
 		GDSync.player_set_username(result["Username"])
 	elif result["Code"] == ENUMS.ACCOUNT_LOGIN_RESPONSE_CODE.BANNED:
@@ -202,7 +334,9 @@ func login_from_session(valid_time : int) -> int:
 	
 	if result["Code"] == ENUMS.ACCOUNT_LOGIN_RESPONSE_CODE.SUCCESS:
 		login_token = result["Result"]
-		log_in()
+		previous_token = login_token
+		_store_account(result, login_email.to_lower())
+		log_in(result["Username"])
 		GDSync.player_set_username(result["Username"])
 	else:
 		login_token = ""
@@ -245,10 +379,16 @@ func logout() -> int:
 		}
 	)
 	
+	var was_logged_in : bool = logged_in
 	login_token = ""
+	previous_token = ""
 	login_email = ""
 	logged_in = false
+	_unbind_account()
 	save_config()
+	
+	if was_logged_in:
+		GDSync.account_logged_out.emit.call_deferred()
 	
 	return result["Code"]
 
@@ -545,6 +685,35 @@ func remove_friend(friend : String) -> int:
 	
 	return result["Code"]
 
+func invite_friend_to_lobby(friend : String) -> int:
+	var result : Dictionary = await https_controller.perform_https_request(
+		"invitefriendtolobby",
+		{
+			"Token" : login_token,
+			"Friend" : friend,
+			"Data" : {
+				"LobbyName" : session_controller.lobby_name,
+				"Password" : session_controller.lobby_password
+			}
+		}
+	)
+	
+	return result["Code"]
+
+func get_lobby_invitations() -> Dictionary:
+	var result : Dictionary = await https_controller.perform_https_request(
+		"getlobbyinvitations",
+		{
+			"Token" : login_token
+		}
+	)
+	
+	var data : Dictionary = {
+		"Code" : result["Code"],
+		"Result" : result["Result"] if result.size() > 1 else []
+	}
+	return data
+
 func link_steam_account(auth_ticket : PackedByteArray, app_id : int) -> int:
 	var result : Dictionary = await https_controller.perform_https_request(
 		"linksteamaccount",
@@ -583,7 +752,9 @@ func steam_login(auth_ticket : PackedByteArray, app_id : int, valid_time : float
 	
 	if result["Code"] == ENUMS.ACCOUNT_LOGIN_RESPONSE_CODE.SUCCESS:
 		login_token = result["Result"]
-		log_in()
+		login_email = str(result.get("Account", ""))
+		_store_account(result, login_email)
+		log_in(result["Username"])
 		save_config()
 		GDSync.player_set_username(result["Username"])
 	elif result["Code"] == ENUMS.ACCOUNT_LOGIN_RESPONSE_CODE.BANNED:

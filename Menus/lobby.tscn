@@ -1,10 +1,10 @@
-[gd_scene load_steps=4 format=3 uid="uid://5quswar7oaeo"]
+[gd_scene format=3 uid="uid://5quswar7oaeo"]
 
 [ext_resource type="Script" uid="uid://235s6tirciwg" path="res://Menus/lobby.gd" id="1_8ca5k"]
 [ext_resource type="Theme" uid="uid://5whm1igkt23h" path="res://addons/GD-Sync/UI/ConfigMenu/GD-Theme.tres" id="2_s2cyl"]
 [ext_resource type="PackedScene" uid="uid://dgbv7r0yrg4yk" path="res://GD-SyncTemplates/TextChat/text_chat.tscn" id="3_w30kf"]
 
-[node name="Lobby" type="Control"]
+[node name="Lobby" type="Control" unique_id=1582028651]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -13,7 +13,7 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_8ca5k")
 
-[node name="PanelContainer" type="PanelContainer" parent="."]
+[node name="PanelContainer" type="PanelContainer" parent="." unique_id=1121995891]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -22,51 +22,51 @@ grow_horizontal = 2
 grow_vertical = 2
 theme = ExtResource("2_s2cyl")
 
-[node name="VBoxContainer" type="VBoxContainer" parent="PanelContainer"]
+[node name="VBoxContainer" type="VBoxContainer" parent="PanelContainer" unique_id=1279738786]
 layout_mode = 2
 alignment = 1
 
-[node name="VBoxContainer" type="VBoxContainer" parent="PanelContainer/VBoxContainer"]
+[node name="VBoxContainer" type="VBoxContainer" parent="PanelContainer/VBoxContainer" unique_id=802207558]
 layout_mode = 2
 size_flags_horizontal = 4
 alignment = 1
 
-[node name="WidthSpacer" type="Control" parent="PanelContainer/VBoxContainer/VBoxContainer"]
+[node name="WidthSpacer" type="Control" parent="PanelContainer/VBoxContainer/VBoxContainer" unique_id=290940730]
 custom_minimum_size = Vector2(500, 0)
 layout_mode = 2
 
-[node name="HBoxContainer" type="HBoxContainer" parent="PanelContainer/VBoxContainer/VBoxContainer"]
+[node name="HBoxContainer" type="HBoxContainer" parent="PanelContainer/VBoxContainer/VBoxContainer" unique_id=1087042377]
 layout_mode = 2
 alignment = 1
 
-[node name="Label" type="Label" parent="PanelContainer/VBoxContainer/VBoxContainer/HBoxContainer"]
+[node name="Label" type="Label" parent="PanelContainer/VBoxContainer/VBoxContainer/HBoxContainer" unique_id=1356214427]
 layout_mode = 2
 text = "Players"
 horizontal_alignment = 1
 
-[node name="PlayerCount" type="Label" parent="PanelContainer/VBoxContainer/VBoxContainer/HBoxContainer"]
+[node name="PlayerCount" type="Label" parent="PanelContainer/VBoxContainer/VBoxContainer/HBoxContainer" unique_id=2025928521]
 unique_name_in_owner = true
 layout_mode = 2
 text = "0/0"
 horizontal_alignment = 1
 
-[node name="PanelContainer" type="PanelContainer" parent="PanelContainer/VBoxContainer/VBoxContainer"]
+[node name="PanelContainer" type="PanelContainer" parent="PanelContainer/VBoxContainer/VBoxContainer" unique_id=1676317414]
 layout_mode = 2
 theme_type_variation = &"GDPanel"
 
-[node name="ScrollContainer" type="ScrollContainer" parent="PanelContainer/VBoxContainer/VBoxContainer/PanelContainer"]
+[node name="ScrollContainer" type="ScrollContainer" parent="PanelContainer/VBoxContainer/VBoxContainer/PanelContainer" unique_id=913721035]
 custom_minimum_size = Vector2(0, 300)
 layout_mode = 2
 
-[node name="PlayerList" type="VBoxContainer" parent="PanelContainer/VBoxContainer/VBoxContainer/PanelContainer/ScrollContainer"]
+[node name="PlayerList" type="VBoxContainer" parent="PanelContainer/VBoxContainer/VBoxContainer/PanelContainer/ScrollContainer" unique_id=1824853271]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="Spacer1" type="Control" parent="PanelContainer/VBoxContainer/VBoxContainer"]
+[node name="Spacer1" type="Control" parent="PanelContainer/VBoxContainer/VBoxContainer" unique_id=482364495]
 custom_minimum_size = Vector2(0, 20)
 layout_mode = 2
 
-[node name="Waiting" type="Label" parent="PanelContainer/VBoxContainer/VBoxContainer"]
+[node name="Waiting" type="Label" parent="PanelContainer/VBoxContainer/VBoxContainer" unique_id=1957293008]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 100)
 layout_mode = 2
@@ -74,36 +74,36 @@ text = "Waiting for host to start."
 horizontal_alignment = 1
 vertical_alignment = 1
 
-[node name="HBoxContainer" type="HBoxContainer" parent="PanelContainer/VBoxContainer"]
+[node name="HBoxContainer" type="HBoxContainer" parent="PanelContainer/VBoxContainer" unique_id=1568631253]
 layout_mode = 2
 alignment = 1
 
-[node name="Start" type="Button" parent="PanelContainer/VBoxContainer/HBoxContainer"]
+[node name="Start" type="Button" parent="PanelContainer/VBoxContainer/HBoxContainer" unique_id=1417913169]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(200, 75)
 layout_mode = 2
 theme = ExtResource("2_s2cyl")
 text = "START"
 
-[node name="Leave" type="Button" parent="PanelContainer/VBoxContainer/HBoxContainer"]
+[node name="Leave" type="Button" parent="PanelContainer/VBoxContainer/HBoxContainer" unique_id=754504038]
 custom_minimum_size = Vector2(200, 75)
 layout_mode = 2
 theme = ExtResource("2_s2cyl")
 text = "LEAVE"
 
-[node name="ChatContainer" type="VBoxContainer" parent="."]
+[node name="ChatContainer" type="VBoxContainer" parent="." unique_id=1557959610]
 layout_mode = 1
 anchors_preset = 2
 anchor_top = 1.0
 anchor_bottom = 1.0
 grow_vertical = 0
 
-[node name="Label" type="Label" parent="ChatContainer"]
+[node name="Label" type="Label" parent="ChatContainer" unique_id=620372917]
 layout_mode = 2
 text = "Chat"
 horizontal_alignment = 1
 
-[node name="TextChat" parent="ChatContainer" instance=ExtResource("3_w30kf")]
+[node name="TextChat" parent="ChatContainer" unique_id=1485136332 instance=ExtResource("3_w30kf")]
 custom_minimum_size = Vector2(300, 300)
 layout_mode = 2
 open_action_name = "open_chat"

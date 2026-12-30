@@ -1,17 +1,21 @@
 extends Node
 
-#Copyright (c) 2026 GD-Sync.
+#Copyright (c) 2023-present GD-Sync.
 #All rights reserved.
 #
-#Redistribution and use in source form, with or without modification,
+#Redistribution and use in source and binary forms, with or without modification,
 #are permitted provided that the following conditions are met:
 #
 #1. Redistributions of source code must retain the above copyright notice,
 #   this list of conditions and the following disclaimer.
 #
-#2. Neither the name of GD-Sync nor the names of its contributors may be used
-#   to endorse or promote products derived from this software without specific
-#   prior written permission.
+#2. Redistributions in binary form must reproduce the above copyright notice,
+#   this list of conditions and the following disclaimer in the documentation
+#   and/or other materials provided with the distribution.
+#
+#3. Neither the name of the copyright holder nor the names of its contributors may
+#   be used to endorse or promote products derived from this software without
+#   specific prior written permission.
 #
 #THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY
 #EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
@@ -29,6 +33,8 @@ var GDSync
 
 var logging_enabled : bool = true
 var session_id : String
+
+var redacted_values : PackedStringArray = PackedStringArray()
 
 var logs : PackedStringArray
 
@@ -53,7 +59,7 @@ func _ready() -> void:
 	logging_enabled = OS.is_debug_build()
 	set_process(logging_enabled)
 	
-	if OS.has_feature("editor"):
+	if OS.has_feature("editor") and EngineDebugger.is_active():
 		debugger_singleton = Engine.get_singleton("EngineDebugger")
 		debugger_singleton.register_message_capture("gdsyncprofiler", _capture)
 		debugger_singleton.send_message("gdsyncprofiler:gamestart", [])
@@ -103,7 +109,7 @@ func _monitor_connection(client_id : int) -> void:
 	if GDSync.get_client_id() == client_id: return
 	
 	var ping : float = await GDSync.get_client_ping(client_id)
-	var perceived_ping : float = await GDSync.get_client_percieved_ping(client_id)
+	var perceived_ping : float = await GDSync.get_client_perceived_ping(client_id)
 	register_profiler_message("pingmeasured", [client_id, ping, perceived_ping])
 
 func _process_logs() -> void:
@@ -145,10 +151,19 @@ func _write_logs() -> void:
 	logs.clear()
 	file.close()
 
+func register_redacted_value(value : String) -> void:
+	if redacted_values.has(value): return
+	redacted_values.append(value)
+
+func redact(log : String) -> String:
+	for value in redacted_values:
+		log = log.replace(value, "[REDACTED]")
+	return log
+
 func write_log(log : String, prefix : String = "") -> void:
 	if !logging_enabled: return
 	
-	log = prefix+" "+log
+	log = redact(prefix+" "+log)
 	
 	if !original_log_times.has(log): original_log_times[log] = Time.get_unix_time_from_system()
 	recent_log_times[log] = Time.get_unix_time_from_system()
@@ -174,6 +189,10 @@ func _capture(message : String, data : Array) -> bool:
 		return true
 	if message == "stop_monitoring_connections":
 		monitor_connections = false
+		return true
+	if message == "set_artificial_latency":
+		if data.size() > 0:
+			GDSync.set_artificial_latency(int(data[0]))
 		return true
 	return false
 

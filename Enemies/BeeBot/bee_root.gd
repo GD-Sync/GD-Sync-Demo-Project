@@ -12,7 +12,7 @@ func _ready():
 
 var idle : bool = false
 func play_idle():
-	state_machine.travel("play_idle")
+	state_machine.travel("idle")
 	
 #	If the animation state changes, synchronize it with all other clients
 #	Only send this if this is this client is the host

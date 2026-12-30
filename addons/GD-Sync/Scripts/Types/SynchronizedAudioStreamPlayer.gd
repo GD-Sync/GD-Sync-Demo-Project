@@ -2,18 +2,22 @@
 extends AudioStreamPlayer
 class_name SynchronizedAudioStreamPlayer
 
-#Copyright (c) 2026 GD-Sync.
+#Copyright (c) 2023-present GD-Sync.
 #All rights reserved.
 #
-#Redistribution and use in source form, with or without modification,
+#Redistribution and use in source and binary forms, with or without modification,
 #are permitted provided that the following conditions are met:
 #
 #1. Redistributions of source code must retain the above copyright notice,
 #   this list of conditions and the following disclaimer.
 #
-#2. Neither the name of GD-Sync nor the names of its contributors may be used
-#   to endorse or promote products derived from this software without specific
-#   prior written permission.
+#2. Redistributions in binary form must reproduce the above copyright notice,
+#   this list of conditions and the following disclaimer in the documentation
+#   and/or other materials provided with the distribution.
+#
+#3. Neither the name of the copyright holder nor the names of its contributors may
+#   be used to endorse or promote products derived from this software without
+#   specific prior written permission.
 #
 #THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY
 #EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
@@ -27,12 +31,12 @@ class_name SynchronizedAudioStreamPlayer
 #SUCH DAMAGE.
 
 func play_synced(from_position : float = 0.0) -> void:
-	GDSync.sync_var(self, "volume_db")
-	GDSync.sync_var(self, "pitch_scale")
-	GDSync.call_func_all(_play_remote, from_position)
+	GDSync.sync_var_relevant(self, "volume_db")
+	GDSync.sync_var_relevant(self, "pitch_scale")
+	GDSync.call_func_all_relevant(_play_remote, from_position)
 
 func stop_synced() -> void:
-	GDSync.call_func_all(_stop_remote)
+	GDSync.call_func_all_relevant(_stop_remote)
 
 #Private functions ----------------------------------------------------------------------
 
@@ -52,3 +56,10 @@ func _play_remote(from_position : float) -> void:
 
 func _stop_remote() -> void:
 	stop()
+
+func _interest_object_client_entered(client_id : int) -> void:
+	if !playing:
+		return
+	GDSync.sync_var_on(client_id, self, "volume_db")
+	GDSync.sync_var_on(client_id, self, "pitch_scale")
+	GDSync.call_func_on(client_id, _play_remote, get_playback_position())

@@ -1,17 +1,21 @@
 extends Node
 
-#Copyright (c) 2026 GD-Sync.
+#Copyright (c) 2023-present GD-Sync.
 #All rights reserved.
 #
-#Redistribution and use in source form, with or without modification,
+#Redistribution and use in source and binary forms, with or without modification,
 #are permitted provided that the following conditions are met:
 #
 #1. Redistributions of source code must retain the above copyright notice,
 #   this list of conditions and the following disclaimer.
 #
-#2. Neither the name of GD-Sync nor the names of its contributors may be used
-#   to endorse or promote products derived from this software without specific
-#   prior written permission.
+#2. Redistributions in binary form must reproduce the above copyright notice,
+#   this list of conditions and the following disclaimer in the documentation
+#   and/or other materials provided with the distribution.
+#
+#3. Neither the name of the copyright holder nor the names of its contributors may
+#   be used to endorse or promote products derived from this software without
+#   specific prior written permission.
 #
 #THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY
 #EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
@@ -47,19 +51,33 @@ var owner_cache : Dictionary = {}
 
 var lobby_name : String = ""
 var lobby_password : String = ""
+var _previous_lobby_name : String = ""
+var _previous_lobby_password : String = ""
+var _own_visibility = null
 var own_lobby : bool = false
-var connect_time : float = 0
-var lobby_switch_pending : bool = false
-
 var synced_time : float = 0.0
-var remote_time : float = 0.0
-var remote_time_counter : int = 0
-var remote_time_latency : float = 0.0
-var synced_time_cooldown : float = 0.0
+var multiplayer_clock_synced : bool = false
+var _clock_offset_sec : float = 0.0
+var _next_clock_sync_msec : int = 0
+var _sync_host_sec : float = 0.0
+var _sync_received_msec : int = 0
+var _sync_generation : int = 0
+var _sync_latency_sum : float = 0.0
+var _sync_latency_count : int = 0
 var events : Array[Dictionary] = []
 
+const _CLOCK_SYNC_INTERVAL_MSEC : int = 30000
+
+var current_scene : Node
 var active_scene_change : String = ""
 var scene_ready_list : Array[int] = []
+var _scene_change_elapsed : float = 0.0
+var _scene_change_resolved : bool = false
+var _scene_swap_elapsed : float = 0.0
+
+const _SCENE_CHANGE_TIMEOUT : float = 30.0
+const _SCENE_CHANGE_CLIENT_TIMEOUT : float = 40.0
+const _SCENE_SWAP_TIMEOUT : float = 1.0
 
 var ping_sessions : Dictionary = {}
 
@@ -70,13 +88,13 @@ func _ready() -> void:
 	connection_controller = GDSync._connection_controller
 	logger = GDSync._logger
 	
-	GDSync.expose_func(sync_timer)
+	GDSync.expose_func(sync_timer, ENUMS.EXPOSE_PERMISSION.HOST)
 	GDSync.expose_func(get_timer_latency)
 	GDSync.expose_func(timer_latency_callback)
-	GDSync.expose_func(register_event)
-	GDSync.expose_func(load_scene)
+	GDSync.expose_func(register_event, ENUMS.EXPOSE_PERMISSION.HOST)
+	GDSync.expose_func(load_scene, ENUMS.EXPOSE_PERMISSION.HOST)
 	GDSync.expose_func(mark_scene_ready)
-	GDSync.expose_func(switch_scene_success)
+	GDSync.expose_func(switch_scene_success, ENUMS.EXPOSE_PERMISSION.HOST)
 	GDSync.expose_func(switch_scene_failed)
 	GDSync.expose_func(ping_send)
 	GDSync.expose_func(ping_return)
@@ -85,50 +103,79 @@ func _ready() -> void:
 	GDSync.client_joined.connect(client_joined)
 	GDSync.client_left.connect(client_left)
 	GDSync.client_id_changed.connect(client_id_changed)
+	GDSync.host_changed.connect(host_changed)
+	
+	get_tree().scene_changed.connect(_on_scene_change)
+	_track_current_scene()
 	
 	randomize()
-	synced_time = randf_range(0, 1000)
+	_set_synced_time(randf_range(0, 1000))
+
+func _get_ticks() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+func _set_synced_time(absolute_sec : float) -> void:
+	_clock_offset_sec = absolute_sec - _get_ticks()
+	synced_time = absolute_sec
+
+func get_synced_time() -> float:
+	synced_time = _get_ticks() + _clock_offset_sec
+	return synced_time
 
 func _process(delta):
+	_process_scene_change(delta)
+	_process_scene_swap(delta)
 	if !GDSync.is_active(): return
-	handle_events(delta)
+	handle_events()
 
-func handle_events(delta : float) -> void:
-	synced_time += delta
-	remote_time += delta
+func handle_events() -> void:
+	var now := get_synced_time()
 	
 	for event in events:
-		if synced_time >= event["Time"]:
+		if now >= event["Time"]:
 			GDSync.synced_event_triggered.emit(event["Name"], event["Parameters"])
 			events.erase(event)
 	
 	if !GDSync.is_active() || !GDSync.is_host(): return
 	
-	synced_time_cooldown -= delta
-	if synced_time_cooldown <= 0.0:
-		synced_time_cooldown = 30.0
-		GDSync.call_func(sync_timer, synced_time)
+	var now_msec := Time.get_ticks_msec()
+	if now_msec >= _next_clock_sync_msec:
+		_next_clock_sync_msec = now_msec + _CLOCK_SYNC_INTERVAL_MSEC
+		GDSync.call_func(sync_timer, now)
 
 func sync_timer(time : float) -> void:
-	remote_time = time
-	remote_time_counter = 0
-	remote_time_latency = 0.0
+	var sender := get_sender_id()
+	if sender < 0 or sender != GDSync._connection_controller.host:
+		return
+	_sync_host_sec = time
+	_sync_received_msec = Time.get_ticks_msec()
+	_sync_latency_sum = 0.0
+	_sync_latency_count = 0
+	_sync_generation += 1
+	multiplayer_clock_synced = true
+	var generation := _sync_generation
 	
-	if(abs(time - synced_time) > 0.5): synced_time = remote_time
+	if abs(time - get_synced_time()) > 0.5:
+		_set_synced_time(time)
 	
 	for i in range(5):
 		await get_tree().process_frame
-		GDSync.call_func_on(GDSync.get_host(), get_timer_latency, GDSync.get_client_id(), Time.get_unix_time_from_system())
+		if generation != _sync_generation:
+			return
+		GDSync.call_func_on(GDSync.get_host(), get_timer_latency, GDSync.get_client_id(), _get_ticks(), generation)
 
-func get_timer_latency(client : int, timestamp : float) -> void:
-	GDSync.call_func_on(client, timer_latency_callback, timestamp)
+func get_timer_latency(client : int, timestamp : float, generation : int = -1) -> void:
+	GDSync.call_func_on(client, timer_latency_callback, timestamp, generation)
 
-func timer_latency_callback(timestamp : float) -> void:
-	remote_time_counter += 1
-	remote_time_latency += (Time.get_unix_time_from_system()-timestamp)/2.0
+func timer_latency_callback(timestamp : float, generation : int = -1) -> void:
+	if generation >= 0 and generation != _sync_generation:
+		return
+	_sync_latency_count += 1
+	_sync_latency_sum += (_get_ticks() - timestamp) / 2.0
 	
-	if remote_time_counter >= 5:
-		synced_time = remote_time + remote_time_latency/remote_time_counter
+	if _sync_latency_count >= 5:
+		var elapsed_sec := (Time.get_ticks_msec() - _sync_received_msec) / 1000.0
+		_set_synced_time(_sync_host_sec + elapsed_sec + _sync_latency_sum / _sync_latency_count)
 
 func register_event(event_name : String, time : float, parameters : Array, local : bool = false) -> void:
 	events.append({
@@ -164,17 +211,35 @@ func broadcast_player_data() -> void:
 			GDSync.player_set_data(key, own_data[key])
 
 func set_lobby_data(name : String, password : String) -> void:
-	synced_time = 0.0
+	_previous_lobby_name = lobby_name
+	_previous_lobby_password = lobby_password
+	_sync_generation += 1
+	_set_synced_time(0.0)
+	_next_clock_sync_msec = 0
+	multiplayer_clock_synced = false
 	lobby_name = name
 	lobby_password = password
+	request_processor.set_gameplay_sync_allowed(true)
+	_own_visibility = null
 	
 	logger.register_profiler_data("lobby_name", lobby_name)
 	logger.register_profiler_data("lobby_password", password)
+
+func lobby_join_failed(name : String) -> void:
+	if lobby_name != name:
+		return
+	lobby_name = _previous_lobby_name
+	lobby_password = _previous_lobby_password
+	if lobby_data.is_empty():
+		request_processor.set_gameplay_sync_allowed(false)
+	logger.register_profiler_data("lobby_name", lobby_name)
+	logger.register_profiler_data("lobby_password", lobby_password)
 
 func lobby_created() -> void:
 	own_lobby = true
 
 func lobby_left() -> void:
+	request_processor.set_gameplay_sync_allowed(false)
 	var own_id = GDSync.get_client_id()
 	
 	lobby_data.clear()
@@ -185,12 +250,21 @@ func lobby_left() -> void:
 	owner_cache.clear()
 	events.clear()
 	sender_id = -1
+	_incoming_caller_id = -1
 	
 	lobby_name = ""
 	lobby_password = ""
+	_own_visibility = null
 	own_lobby = false
 	
-	synced_time = 0.0
+	_sync_generation += 1
+	_set_synced_time(0.0)
+	multiplayer_clock_synced = false
+	request_processor.clear_unreliable_nonces()
+	
+	if active_scene_change != "":
+		logger.write_error("Scene change aborted, the lobby was left. <"+active_scene_change+">")
+		switch_scene_failed()
 	
 	for id in player_data.keys():
 		if id != own_id:
@@ -200,7 +274,7 @@ func client_joined(client_id : int) -> void:
 	if client_id == GDSync.get_client_id(): return
 	
 	if GDSync.is_host():
-		synced_time_cooldown = 0.0
+		_next_clock_sync_msec = 0
 		
 		for event in events:
 			GDSync.call_func_on(client_id, register_event,
@@ -214,6 +288,15 @@ func client_joined(client_id : int) -> void:
 
 func client_left(id : int) -> void:
 	if player_data.has(id): player_data.erase(id)
+	if scene_ready_list.has(id): scene_ready_list.erase(id)
+	check_scene_ready()
+
+func host_changed(is_host : bool, _new_host_id : int) -> void:
+	if is_host:
+		multiplayer_clock_synced = true
+		check_scene_ready()
+	else:
+		_own_visibility = null
 
 func get_all_clients() -> Array:
 	return player_data.keys()
@@ -223,6 +306,32 @@ func set_sender_id(id : int) -> void:
 
 func get_sender_id() -> int:
 	return sender_id
+
+var _incoming_caller_id : int = -1
+
+func begin_incoming_request(caller_id : int) -> void:
+	_incoming_caller_id = caller_id
+	sender_id = caller_id
+
+func end_incoming_request() -> void:
+	_incoming_caller_id = -1
+
+func is_caller_permitted(permission : int, caller_id : int = -1, node : Object = null) -> bool:
+	if permission == ENUMS.EXPOSE_PERMISSION.ANYONE:
+		return true
+	if caller_id < 0:
+		caller_id = _incoming_caller_id
+	if caller_id < 0:
+		return false
+	var host_id : int = connection_controller.host
+	match permission:
+		ENUMS.EXPOSE_PERMISSION.HOST:
+			return caller_id == host_id
+		ENUMS.EXPOSE_PERMISSION.CLIENT:
+			return host_id >= 0 and caller_id != host_id
+		ENUMS.EXPOSE_PERMISSION.OWNER:
+			return node is Node and caller_id == get_gdsync_owner(node)
+	return true
 
 func nodepath_is_cached(node_path : String) -> bool:
 	return node_path_cache.has(node_path)
@@ -336,6 +445,13 @@ func get_player_data(client_id : int, key : String, default):
 			return data[key]
 	return default
 
+func has_player_data(client_id : int, key : String) -> bool:
+	if player_data.has(client_id):
+		var data : Dictionary = player_data[client_id]
+		if data.has(key):
+			return true
+	return false
+
 func get_all_player_data(client_id : int) -> Dictionary:
 	if player_data.has(client_id):
 		var data : Dictionary = player_data[client_id]
@@ -355,11 +471,23 @@ func override_player_data(data : Dictionary) -> void:
 
 func override_lobby_data(data : Dictionary) -> void:
 	lobby_data = data
+	if _own_visibility != null:
+		lobby_data["Public"] = _own_visibility
 	logger.register_profiler_data("lobby_data", lobby_data)
 
 func get_lobby_player_limit() -> int:
 	if !lobby_data.has("PlayerLimit"): return 0
 	return lobby_data["PlayerLimit"]
+
+func set_lobby_visibility(public : bool) -> void:
+	if !GDSync.is_host() or lobby_data.is_empty(): return
+	_own_visibility = public
+	lobby_data["Public"] = public
+
+func set_lobby_password(password : String) -> void:
+	if !GDSync.is_host() or lobby_name.is_empty(): return
+	lobby_password = password
+	logger.register_profiler_data("lobby_password", lobby_password)
 
 func get_lobby_visibility() -> bool:
 	if !lobby_data.has("Public"): return false
@@ -433,12 +561,17 @@ func hide_object(object : Object) -> void:
 func object_is_exposed(object : Object) -> bool:
 	return object.get_meta("Exposed", false)
 
-func expose_func(function : Callable) -> void:
+func expose_func(function : Callable, permission : int = ENUMS.EXPOSE_PERMISSION.ANYONE) -> void:
 	var object : Object = function.get_object()
 	var functionName : String = function.get_method()
 	var exposedArray : Array = object.get_meta("ExposedFunctions", [])
-	exposedArray.append(functionName)
-	object.set_meta("ExposedFunctions", exposedArray)
+	if !exposedArray.has(functionName):
+		exposedArray.append(functionName)
+		object.set_meta("ExposedFunctions", exposedArray)
+	
+	var permissions : Dictionary = object.get_meta("ExposedFunctionPermissions", {})
+	permissions[functionName] = permission
+	object.set_meta("ExposedFunctionPermissions", permissions)
 	
 	if object is GDScript:
 		create_resource_reference(object, object.resource_path)
@@ -448,52 +581,85 @@ func hide_func(function : Callable) -> void:
 	var functionName : String = function.get_method()
 	var exposedArray : Array = object.get_meta("ExposedFunctions", [])
 	if exposedArray.has(functionName): exposedArray.erase(functionName)
+	var permissions : Dictionary = object.get_meta("ExposedFunctionPermissions", {})
+	if permissions.has(functionName): permissions.erase(functionName)
 
 func function_is_exposed(object : Object, function_name : String) -> bool:
 	var exposedArray : Array = object.get_meta("ExposedFunctions", [])
 	return exposedArray.has(function_name)
 
-func expose_signal(target_signal : Signal) -> void:
+func get_function_permission(object : Object, function_name : String) -> int:
+	return object.get_meta("ExposedFunctionPermissions", {}).get(function_name, ENUMS.EXPOSE_PERMISSION.ANYONE)
+
+func expose_signal(target_signal : Signal, permission : int = ENUMS.EXPOSE_PERMISSION.ANYONE) -> void:
 	var object : Object = target_signal.get_object()
+	var signal_name : StringName = target_signal.get_name()
 	var exposedArray : Array = object.get_meta("ExposedSignals", [])
-	exposedArray.append(target_signal.get_name())
-	object.set_meta("ExposedSignals", exposedArray)
+	if !exposedArray.has(signal_name):
+		exposedArray.append(signal_name)
+		object.set_meta("ExposedSignals", exposedArray)
+	
+	var permissions : Dictionary = object.get_meta("ExposedSignalPermissions", {})
+	permissions[signal_name] = permission
+	object.set_meta("ExposedSignalPermissions", permissions)
 
 func signal_is_exposed(object : Object, signal_name : StringName) -> bool:
 	var exposedArray : Array = object.get_meta("ExposedSignals", [])
 	return exposedArray.has(signal_name)
 
+func get_signal_permission(object : Object, signal_name : StringName) -> int:
+	return object.get_meta("ExposedSignalPermissions", {}).get(signal_name, ENUMS.EXPOSE_PERMISSION.ANYONE)
+
 func hide_signal(target_signal : Signal) -> void:
 	var exposedArray : Array = target_signal.get_object().get_meta("ExposedSignals", [])
 	var signal_name : StringName = target_signal.get_name()
 	if exposedArray.has(signal_name): exposedArray.erase(signal_name)
+	var permissions : Dictionary = target_signal.get_object().get_meta("ExposedSignalPermissions", {})
+	if permissions.has(signal_name): permissions.erase(signal_name)
 
-func expose_property(object : Object, property_name : String) -> void:
+func expose_property(object : Object, property_name : String, permission : int = ENUMS.EXPOSE_PERMISSION.ANYONE) -> void:
 	var exposedArray : Array = object.get_meta("ExposedProperties", [])
-	exposedArray.append(property_name)
-	object.set_meta("ExposedProperties", exposedArray)
+	if !exposedArray.has(property_name):
+		exposedArray.append(property_name)
+		object.set_meta("ExposedProperties", exposedArray)
+	
+	var permissions : Dictionary = object.get_meta("ExposedPropertyPermissions", {})
+	permissions[property_name] = permission
+	object.set_meta("ExposedPropertyPermissions", permissions)
 
 func hide_property(object : Object, propertyName : String) -> void:
 	var exposedArray : Array = object.get_meta("ExposedProperties", [])
 	if exposedArray.has(propertyName): exposedArray.erase(propertyName)
+	var permissions : Dictionary = object.get_meta("ExposedPropertyPermissions", {})
+	if permissions.has(propertyName): permissions.erase(propertyName)
 
 func property_is_exposed(object : Object, propertyName : String) -> bool:
 	var exposedArray : Array = object.get_meta("ExposedProperties", [])
 	return exposedArray.has(propertyName)
 
+func get_property_permission(object : Object, property_name : String) -> int:
+	return object.get_meta("ExposedPropertyPermissions", {}).get(property_name, ENUMS.EXPOSE_PERMISSION.ANYONE)
+
 func set_gdsync_owner(node : Node, owner) -> void:
+	if owner == null:
+		owner = -1
+	if node.get_meta("gdsyncOwner", -1) == owner:
+		return
 	set_gdsync_owner_remote(node, owner)
 	request_processor.set_gdsync_owner(node, owner)
 
 func set_gdsync_owner_remote(node : Node, owner) -> void:
+	if owner == null:
+		owner = -1
+	var previous_owner = node.get_meta("gdsyncOwner", -1)
+	if previous_owner == owner:
+		return
+	
 	var path_string : String = str(node.get_path())
 	if owner_cache.has(path_string): owner_cache.erase(path_string)
 	
-	var previous_owner = node.get_meta("gdsyncOwner", -1)
 	node.set_meta("gdsyncOwner", owner)
-	
-	if previous_owner != owner:
-		emit_gdsync_owner_changed(node, owner)
+	emit_gdsync_owner_changed(node, owner)
 
 func set_gdsync_owner_delayed(node_path : String, owner) -> void:
 	owner_cache[node_path] = owner
@@ -541,6 +707,28 @@ func connect_gdsync_owner_changed(node : Node, callable : Callable) -> void:
 func disconnect_gdsync_owner_changed(node : Node, callable : Callable) -> void:
 	node.disconnect("gdsync_owner_changed", callable)
 
+func _on_scene_change() -> void:
+	request_processor.end_scene_swap()
+	_track_current_scene()
+
+func _track_current_scene() -> void:
+	current_scene = get_tree().current_scene
+	if current_scene == null: return
+	if !current_scene.tree_exiting.is_connected(_on_old_scene_exiting):
+		current_scene.tree_exiting.connect(_on_old_scene_exiting)
+
+func _on_old_scene_exiting() -> void:
+	current_scene.tree_exiting.disconnect(_on_old_scene_exiting)
+	_scene_swap_elapsed = 0.0
+	request_processor.begin_scene_swap()
+
+func _process_scene_swap(delta : float) -> void:
+	if active_scene_change != "" or !request_processor.is_scene_swapping(): return
+	
+	_scene_swap_elapsed += delta
+	if get_tree().current_scene == null and _scene_swap_elapsed < _SCENE_SWAP_TIMEOUT: return
+	_on_scene_change()
+
 func change_scene(scene_path : String) -> void:
 	GDSync.call_func(load_scene, scene_path)
 	load_scene(scene_path)
@@ -552,16 +740,21 @@ func load_scene(scene_path : String) -> void:
 	
 	scene_ready_list.clear()
 	active_scene_change = scene_path
+	_scene_change_elapsed = 0.0
+	_scene_change_resolved = false
 	GDSync.change_scene_called.emit(scene_path)
 	
 	var tree : SceneTree = get_tree()
 	var packed_scene : PackedScene = await load_resource_threaded(tree, scene_path)
 	var new_scene : Node = await instantiate_threaded(tree, packed_scene)
-	var old_scene : Node = tree.current_scene
 	
 	if new_scene == null:
 		GDSync.call_func(switch_scene_failed)
 		switch_scene_failed()
+		return
+	
+	if scene_path != active_scene_change:
+		new_scene.queue_free()
 		return
 	
 	var own_id : int = GDSync.get_client_id()
@@ -569,7 +762,11 @@ func load_scene(scene_path : String) -> void:
 	mark_scene_ready(own_id)
 	
 	await scene_ready
-	if scene_path != active_scene_change: return
+	if scene_path != active_scene_change:
+		new_scene.queue_free()
+		return
+	
+	var old_scene : Node = tree.current_scene
 	
 	new_scene.tree_entered.connect(
 		func set_current_scene() -> void:
@@ -577,62 +774,96 @@ func load_scene(scene_path : String) -> void:
 	)
 	
 	tree.root.add_child(new_scene)
-	tree.root.remove_child(old_scene)
-	old_scene.free()
+	if old_scene != null:
+		tree.root.remove_child(old_scene)
+		old_scene.free()
 	
 	tree.current_scene = new_scene
 	
 	active_scene_change = ""
+	request_processor.end_scene_swap()
+
+func _process_scene_change(delta : float) -> void:
+	if active_scene_change == "" or _scene_change_resolved: return
+	
+	if !GDSync.is_active():
+		logger.write_error("Scene change aborted, the connection was lost. <"+active_scene_change+">")
+		switch_scene_failed()
+		return
+	
+	_scene_change_elapsed += delta
+	var timeout : float = _SCENE_CHANGE_TIMEOUT if GDSync.is_host() else _SCENE_CHANGE_CLIENT_TIMEOUT
+	if _scene_change_elapsed < timeout: return
+	
+	logger.write_error("Scene change timed out, not all clients reported ready. <"+active_scene_change+">")
+	if GDSync.is_host(): GDSync.call_func(switch_scene_failed)
+	switch_scene_failed()
 
 func mark_scene_ready(client_id : int) -> void:
-	scene_ready_list.append(client_id)
+	if active_scene_change == "": return
+	if !scene_ready_list.has(client_id): scene_ready_list.append(client_id)
+	check_scene_ready()
+
+func check_scene_ready() -> void:
+	if active_scene_change == "" or _scene_change_resolved: return
+	if !GDSync.is_host(): return
 	
-	if GDSync.is_host():
-		var clients : Array = get_all_clients()
-		
-		for client in scene_ready_list:
-			if clients.has(client): clients.erase(client)
-		
-		if clients.size() == 0:
-			GDSync.call_func(switch_scene_success)
-			switch_scene_success()
+	for client in get_all_clients():
+		if !scene_ready_list.has(client): return
+	
+	GDSync.call_func(switch_scene_success)
+	switch_scene_success()
 
 func switch_scene_success() -> void:
+	if active_scene_change == "": return
+	_scene_change_resolved = true
 	scene_ready_list.clear()
 	GDSync.change_scene_success.emit(active_scene_change)
+	request_processor.begin_scene_swap()
 	scene_ready.emit.call_deferred()
 
 func switch_scene_failed() -> void:
+	if active_scene_change == "": return
+	var scene_path : String = active_scene_change
+	_scene_change_resolved = true
 	scene_ready_list.clear()
-	GDSync.change_scene_failed.emit(active_scene_change)
 	active_scene_change = ""
+	request_processor.cancel_scene_swap()
+	GDSync.change_scene_failed.emit(scene_path)
+	scene_ready.emit.call_deferred()
 
 func load_resource_threaded(tree : SceneTree, path : String) -> Resource:
-	if ResourceLoader.load_threaded_request(path) == OK:
-		while ResourceLoader.load_threaded_get_status(path) == ResourceLoader.ThreadLoadStatus.THREAD_LOAD_IN_PROGRESS:
-			await tree.create_timer(0.05).timeout
-		
-		if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.ThreadLoadStatus.THREAD_LOAD_LOADED:
-			return ResourceLoader.load_threaded_get(path)
+	if connection_controller.is_web_export:
+		return load(path)
+	else:
+		if ResourceLoader.load_threaded_request(path) == OK:
+			while ResourceLoader.load_threaded_get_status(path) == ResourceLoader.ThreadLoadStatus.THREAD_LOAD_IN_PROGRESS:
+				await tree.create_timer(0.05).timeout
+			
+			if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.ThreadLoadStatus.THREAD_LOAD_LOADED:
+				return ResourceLoader.load_threaded_get(path)
 	
 	return null
 
 func instantiate_threaded(tree : SceneTree, packed_scene : PackedScene) -> Node:
 	if packed_scene == null: return null
 	
-	var thread : Thread = Thread.new()
-	
-	var callable : Callable = func instantiate(packed_scene : PackedScene):
+	if connection_controller.is_web_export:
 		return packed_scene.instantiate()
-	
-	thread.start(
-		callable.bind(packed_scene)
-	)
-	
-	while thread.is_alive():
-		await tree.create_timer(0.02).timeout
-	
-	return thread.wait_to_finish()
+	else:
+		var thread : Thread = Thread.new()
+		
+		var callable : Callable = func instantiate(scene : PackedScene):
+			return scene.instantiate()
+		
+		thread.start(
+			callable.bind(packed_scene)
+		)
+		
+		while thread.is_alive():
+			await tree.create_timer(0.02).timeout
+		
+		return thread.wait_to_finish()
 
 func emit_signal_on_clients(clients : Array, target_signal : Signal, params : Array) -> void:
 	var id : String
@@ -655,7 +886,8 @@ func emit_signal_on_clients(clients : Array, target_signal : Signal, params : Ar
 		if client == GDSync.get_client_id():
 			emit_signal_remote(id, signal_name, params)
 		else:
-			GDSync.call_func_on(client, emit_signal_remote, id, signal_name, params)
+			var permission : int = get_signal_permission(object, signal_name)
+			request_processor.create_function_call_request(emit_signal_remote, [id, signal_name, params], client, true, permission)
 
 func emit_signal_remote(id : String, signal_name : String, params : Array) -> void:
 	var object : Object
@@ -673,6 +905,9 @@ func emit_signal_remote(id : String, signal_name : String, params : Array) -> vo
 		if !object_is_exposed(object) and !signal_is_exposed(object, signal_name):
 			logger.write_error("Emit signal failed since the object or signal was not exposed. <"+id+"><"+signal_name+">")
 			push_error("Attempted to emit a protected signal \""+signal_name+"\" on "+id+", please expose it using GDSync.expose_signal() or GDSync.expose_node()/GDSync.expose_resource().")
+			return
+	if !object_is_exposed(object):
+		if !is_caller_permitted(get_signal_permission(object, signal_name), -1, object):
 			return
 	
 	if !object.has_signal(signal_name):

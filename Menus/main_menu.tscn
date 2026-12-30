@@ -1,10 +1,10 @@
-[gd_scene load_steps=4 format=3 uid="uid://cdbh0pdnfm0i1"]
+[gd_scene format=3 uid="uid://cdbh0pdnfm0i1"]
 
-[ext_resource type="Script" uid="uid://bfb6nbga4051m" path="res://Menus/main_menu.gd" id="1_e4nnw"]
+[ext_resource type="Script" uid="uid://bg5tw4iwanpya" path="res://Menus/main_menu.gd" id="1_e4nnw"]
 [ext_resource type="Theme" uid="uid://5whm1igkt23h" path="res://addons/GD-Sync/UI/ConfigMenu/GD-Theme.tres" id="2_wrm8m"]
 [ext_resource type="Texture2D" uid="uid://d2pl6xyfyub5k" path="res://addons/GD-Sync/UI/ConfigMenu/GDSLogo.png" id="3_852ct"]
 
-[node name="MainMenu" type="Control"]
+[node name="MainMenu" type="Control" unique_id=912714122]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -13,7 +13,7 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_e4nnw")
 
-[node name="PanelContainer" type="PanelContainer" parent="."]
+[node name="PanelContainer" type="PanelContainer" parent="." unique_id=205169995]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -22,31 +22,31 @@ grow_horizontal = 2
 grow_vertical = 2
 theme = ExtResource("2_wrm8m")
 
-[node name="CenterContainer" type="CenterContainer" parent="PanelContainer"]
+[node name="CenterContainer" type="CenterContainer" parent="PanelContainer" unique_id=1618929897]
 layout_mode = 2
 
-[node name="VBoxContainer" type="VBoxContainer" parent="PanelContainer/CenterContainer"]
+[node name="VBoxContainer" type="VBoxContainer" parent="PanelContainer/CenterContainer" unique_id=549584248]
 layout_mode = 2
 
-[node name="TextureRect" type="TextureRect" parent="PanelContainer/CenterContainer/VBoxContainer"]
+[node name="TextureRect" type="TextureRect" parent="PanelContainer/CenterContainer/VBoxContainer" unique_id=499903577]
 layout_mode = 2
 texture = ExtResource("3_852ct")
 
-[node name="Connect" type="Button" parent="PanelContainer/CenterContainer/VBoxContainer"]
+[node name="Connect" type="Button" parent="PanelContainer/CenterContainer/VBoxContainer" unique_id=172739342]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(200, 75)
 layout_mode = 2
 theme = ExtResource("2_wrm8m")
 text = "CONNECT"
 
-[node name="Quit" type="Button" parent="PanelContainer/CenterContainer/VBoxContainer"]
+[node name="Quit" type="Button" parent="PanelContainer/CenterContainer/VBoxContainer" unique_id=905778598]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(200, 75)
 layout_mode = 2
 theme = ExtResource("2_wrm8m")
 text = "QUIT"
 
-[node name="Message" type="Label" parent="PanelContainer/CenterContainer/VBoxContainer"]
+[node name="Message" type="Label" parent="PanelContainer/CenterContainer/VBoxContainer" unique_id=220781415]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 100)
 layout_mode = 2

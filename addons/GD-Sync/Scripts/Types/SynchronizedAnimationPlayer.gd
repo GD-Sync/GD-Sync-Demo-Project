@@ -2,18 +2,22 @@
 extends AnimationPlayer
 class_name SynchronizedAnimationPlayer
 
-#Copyright (c) 2026 GD-Sync.
+#Copyright (c) 2023-present GD-Sync.
 #All rights reserved.
 #
-#Redistribution and use in source form, with or without modification,
+#Redistribution and use in source and binary forms, with or without modification,
 #are permitted provided that the following conditions are met:
 #
 #1. Redistributions of source code must retain the above copyright notice,
 #   this list of conditions and the following disclaimer.
 #
-#2. Neither the name of GD-Sync nor the names of its contributors may be used
-#   to endorse or promote products derived from this software without specific
-#   prior written permission.
+#2. Redistributions in binary form must reproduce the above copyright notice,
+#   this list of conditions and the following disclaimer in the documentation
+#   and/or other materials provided with the distribution.
+#
+#3. Neither the name of the copyright holder nor the names of its contributors may
+#   be used to endorse or promote products derived from this software without
+#   specific prior written permission.
 #
 #THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY
 #EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
@@ -30,7 +34,8 @@ class_name SynchronizedAnimationPlayer
 @export var sync_playback : bool = true
 
 func play_synced(name: StringName = &"", custom_blend: float = -1, custom_speed: float = 1.0, from_end: bool = false) -> void:
-	var send_remote_play : bool = !is_playing() || current_animation != name
+	var direction_changed : bool = (custom_speed < 0.0) != (_custom_speed < 0.0)
+	var send_remote_play : bool = !is_playing() || current_animation != name || direction_changed
 	play(name, custom_blend, custom_speed, from_end)
 	
 	_playing_backwards = from_end
@@ -64,28 +69,30 @@ func play_synced(name: StringName = &"", custom_blend: float = -1, custom_speed:
 	parameters.push_front(GDSync.get_multiplayer_time())
 	
 	if name_cached:
-		GDSync.call_func(_play_remote_cached, parameters)
+		parameters.push_front(_play_remote_cached)
+		GDSync.call_func_relevant.callv(parameters)
 	else:
 		if use_name:GDSync._request_processor.create_name_cache("", name)
-		GDSync.call_func(_play_remote, parameters)
+		parameters.push_front(_play_remote)
+		GDSync.call_func_relevant.callv(parameters)
 
 func play_backwards_synced(name: StringName = &"", custom_blend: float = -1) -> void:
-	self.play(name, custom_blend, -1.0, true)
+	play_synced(name, custom_blend, -1.0, true)
 
 func pause_synced() -> void:
 	pause()
 	if !GDSync.is_active(): return
-	GDSync.call_func(_pause_remote)
+	GDSync.call_func_relevant(_pause_remote)
 
 func stop_synced(keep_state : bool = false) -> void:
 	stop(keep_state)
 	if !GDSync.is_active(): return
-	GDSync.call_func(_stop_remote, keep_state)
+	GDSync.call_func_relevant(_stop_remote, keep_state)
 
 func queue_synced(name : StringName) -> void:
 	queue(name)
 	if !GDSync.is_active(): return
-	GDSync.call_func(_queue_remote, name)
+	GDSync.call_func_relevant(_queue_remote, name)
 
 func seek_synced(seconds : float, update : bool = false, update_only : bool = false) -> void:
 	seek(seconds, update, update_only)
@@ -108,12 +115,13 @@ func seek_synced(seconds : float, update : bool = false, update_only : bool = fa
 	
 	parameters.push_front(seconds)
 	parameters.push_front(GDSync.get_multiplayer_time())
-	GDSync.call_func(_seek_remote, parameters)
+	parameters.push_front(_seek_remote)
+	GDSync.call_func_relevant.callv(parameters)
 
 func advance_synced(delta : float) -> void:
 	advance(delta)
 	if !GDSync.is_active(): return
-	GDSync.call_func(_advance_remote, delta)
+	GDSync.call_func_relevant(_advance_remote, delta)
 
 
 
@@ -142,6 +150,14 @@ func _ready() -> void:
 	GDSync.client_joined.connect(_client_joined)
 
 func _client_joined(client_id : int) -> void:
+	if GDSync._interest_manager.has_interest_object(self):
+		return
+	_send_state_to(client_id)
+
+func _interest_object_client_entered(client_id : int) -> void:
+	_send_state_to(client_id)
+
+func _send_state_to(client_id : int) -> void:
 	if is_playing():
 		GDSync.call_func_on(client_id, _stop_remote)
 		
@@ -153,7 +169,8 @@ func _client_joined(client_id : int) -> void:
 			_playing_backwards
 		)
 		
-		GDSync.call_func_on(client_id, _advance_remote, current_animation_position/_custom_speed)
+		var start_position : float = current_animation_length if _playing_backwards else 0.0
+		GDSync.call_func_on(client_id, _advance_remote, (current_animation_position-start_position)/_custom_speed)
 
 func _play_remote_cached(start_time : float = 0.0, name_index = 0, custom_blend : float = -1, custom_speed : float = 1.0, from_end : bool = false) -> void:
 	if !GDSync._session_controller.has_name_from_index(name_index): return
@@ -161,6 +178,9 @@ func _play_remote_cached(start_time : float = 0.0, name_index = 0, custom_blend 
 
 func _play_remote(start_time : float = 0.0, name : StringName = &"", custom_blend : float = -1, custom_speed : float = 1.0, from_end : bool = false) -> void:
 	play(name, custom_blend, custom_speed, from_end)
+	
+	_playing_backwards = from_end
+	_custom_speed = custom_speed
 	
 	if sync_playback:
 		var time_passed : float = GDSync.get_multiplayer_time() - start_time

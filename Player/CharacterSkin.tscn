@@ -8,7 +8,7 @@
 [ext_resource type="Animation" uid="uid://b627b68jhaqwt" path="res://Player/model/custom_animations/default_heartbeat.tres" id="3_xjurk"]
 [ext_resource type="Animation" uid="uid://diuutac72yquv" path="res://Player/model/custom_animations/simple_blink.tres" id="4_5i6m7"]
 [ext_resource type="Material" uid="uid://4ugdxr58llu8" path="res://Player/model/materials/glass_mat.tres" id="4_5srhf"]
-[ext_resource type="Script" uid="uid://mn8ko4v7gct7" path="res://addons/GD-Sync/Scripts/Types/SynchronizedAnimationTree.gd" id="9_yqaot"]
+[ext_resource type="Script" uid="uid://blnp51hc3v78q" path="res://addons/GD-Sync/Scripts/Types/SynchronizedAnimationTree.gd" id="9_yqaot"]
 
 [sub_resource type="Animation" id="Animation_kkfn2"]
 resource_name = "Idle"
